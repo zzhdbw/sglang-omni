@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager, nullcontext
 from threading import local
@@ -52,6 +53,7 @@ class DiarizationTask:
         self.windows: Generator[tuple[torch.Tensor, bool], None, None] | None = None
         self.probabilities: list[np.ndarray] = []
         self.duration_s = 0.0
+        self.waveform: np.ndarray | None = None
         # note (Richard Wang): max_live_sessions already bounds the operations of open sessions.
         self.bounded_by_stage = self.live and worker.live_sessions.reserve(
             payload.request.inputs["session_id"]
@@ -101,6 +103,7 @@ class DiarizationTask:
             else:
                 pass
             self.duration_s = len(waveform) / SAMPLE_RATE
+            self.waveform = waveform
             self.windows = self.worker.model.iter_chunks(
                 torch.as_tensor(
                     waveform, dtype=torch.float32, device=self.worker.device
@@ -111,8 +114,15 @@ class DiarizationTask:
         predictions, done = next(self.windows)
         self.probabilities.append(predictions[0].cpu().numpy())
         if done:
+            probabilities = np.concatenate(self.probabilities)
+            if self.worker.ediar_offline is not None and self.waveform is not None:
+                return self.worker.ediar_offline.diarize(
+                    self.waveform,
+                    probabilities,
+                    duration_s=self.duration_s,
+                )
             return probabilities_to_segments(
-                np.concatenate(self.probabilities), duration_s=self.duration_s
+                probabilities, duration_s=self.duration_s
             )
         else:
             return None
@@ -153,6 +163,16 @@ class DiarizationWorker:
             self.thread_streams = None
         self.default_params = SamplingParams().to_dict()
         self.default_params["stream"] = False
+        self.ediar_offline = None
+        if os.environ.get("SGLANG_OMNI_EDIAR_OFFLINE", "0").lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        ):
+            from .ediar_bridge import EDIAROfflineBridge
+
+            self.ediar_offline = EDIAROfflineBridge(device=device)
 
     @contextmanager
     def compute_context(self) -> Iterator[None]:

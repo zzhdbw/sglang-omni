@@ -2,20 +2,16 @@
   "dataset": "LibriSpeech-OpenSpk, 18 sessions, K=2/4/6/8/10/12",
   "scorer": "DER, 0.25 s collar, overlap scored, mean per recording",
   "sglang_omni_baseline": {
-    "mean_DER": 19.96,
-    "speaker_count_MAE": 1.0,
-    "per_K": {"2": 7.7, "4": 8.4, "6": 8.6, "8": 14.4, "10": 34.5, "12": 46.1}
+    "streaming": {"mean_DER": 19.96, "speaker_count_MAE": 1.0, "per_K": {"2": 7.7, "4": 8.4, "6": 8.6, "8": 14.4, "10": 34.5, "12": 46.1}},
+    "offline": {"mean_DER": 18.06, "speaker_count_MAE": 1.0, "per_K": {"2": 7.07, "4": 8.38, "6": 8.87, "8": 10.14, "10": 31.45, "12": 42.45}}
   },
-  "sglang_omni_ediar_bridge": {
-    "mean_DER": 10.37,
-    "speaker_count_MAE": 0.056,
-    "per_K": {"2": 5.5, "4": 6.5, "6": 6.2, "8": 7.9, "10": 20.5, "12": 15.6}
+  "sglang_omni_ediar": {
+    "streaming": {"mean_DER": 10.37, "speaker_count_MAE": 0.056, "per_K": {"2": 5.5, "4": 6.5, "6": 6.2, "8": 7.9, "10": 20.5, "12": 15.6}},
+    "offline": {"mean_DER": 8.65, "speaker_count_MAE": 0.111, "per_K": {"2": 6.73, "4": 7.63, "6": 8.39, "8": 7.77, "10": 11.12, "12": 10.23}}
   },
   "config": {
-    "SGLANG_OMNI_EDIAR": 1,
-    "EDIAR_REFIT_FRAMES": 25,
-    "EDIAR_WINDOW_S": 90,
-    "EDIAR_HORIZON_S": 10,
+    "streaming": {"SGLANG_OMNI_EDIAR": 1, "EDIAR_REFIT_FRAMES": 25, "EDIAR_WINDOW_S": 90, "EDIAR_HORIZON_S": 10},
+    "offline": {"SGLANG_OMNI_EDIAR_OFFLINE": 1},
     "embedding": "WeSpeaker ResNet34-LM / pyannote speaker-diarization-community-1 embedding weights"
   }
 }

@@ -15,6 +15,7 @@ import types
 from dataclasses import dataclass
 import numpy as np
 import torch
+import torch.nn.functional as F
 
 from sglang_omni.client.types import DiarizationResult, DiarizationSegment
 
@@ -210,3 +211,113 @@ class EDIARBridge:
                 fresh.append(s)
                 self._emitted.add(key)
         return DiarizationResult(duration=duration_s, segments=fresh)
+
+class EDIAROfflineBridge:
+    """Full-recording eDIAR postprocessor for uploaded-audio diarization."""
+
+    def __init__(self, *, device: torch.device) -> None:
+        self.config = EDIARConfig.from_env()
+        repo = self.config.repo
+        for path in (repo, os.path.join(repo, "src")):
+            if path not in sys.path:
+                sys.path.insert(0, path)
+
+        import librosa
+
+        from clustering_methods import OfficialEMeansSlotDiarizer
+        from wespeaker_resnet import ResNet34
+
+        self.device = device
+        self.diarizer_cls = OfficialEMeansSlotDiarizer
+        state = _load_wespeaker_state(self.config.wespeaker_model)
+        self.resnet = ResNet34(
+            feat_dim=80,
+            embed_dim=256,
+            pooling_func="TSTP",
+            two_emb_layer=False,
+        )
+        self.resnet.load_state_dict(state, strict=True)
+        self.resnet = self.resnet.to(device).eval()
+        self.mel_basis_80 = librosa.filters.mel(
+            sr=16000,
+            n_fft=512,
+            n_mels=80,
+            fmin=20.0,
+            fmax=8000.0,
+            htk=True,
+        )
+
+    def _fbank(self, wav: np.ndarray) -> np.ndarray:
+        import librosa
+
+        pre = np.append(wav[0], wav[1:] - 0.97 * wav[:-1])
+        power = np.abs(
+            librosa.stft(
+                pre * 32768.0,
+                n_fft=512,
+                hop_length=160,
+                win_length=400,
+                window="hann",
+                center=False,
+            )
+        ) ** 2
+        return np.log(np.maximum(self.mel_basis_80 @ power, 1e-10)).T.astype(np.float32)
+
+    @torch.inference_mode()
+    def _extract_embeddings(self, wav: np.ndarray) -> np.ndarray:
+        mel = self._fbank(wav)
+        total = mel.shape[0]
+        chunk, context = 4800, 160
+        chunks: list[torch.Tensor] = []
+        for start in range(0, total, chunk):
+            end = min(total, start + chunk)
+            left, right = max(0, start - context), min(total, end + context)
+            m = torch.from_numpy(mel[left:right]).to(self.device)
+            m = m - m.mean(dim=0, keepdim=True)
+            out = self.resnet.layer4(
+                self.resnet.layer3(
+                    self.resnet.layer2(
+                        self.resnet.layer1(
+                            F.relu(self.resnet.bn1(self.resnet.conv1(m.unsqueeze(0).permute(0, 2, 1).unsqueeze(1))))
+                        )
+                    )
+                )
+            )
+            flat = out.squeeze(0).reshape(2560, -1)
+            offset = (start - left) // 8
+            chunks.append(flat[:, offset : offset + (end - start) // 8].cpu())
+        frames = torch.cat(chunks, dim=1).to(self.device)
+        window = int(round(1520 / 80.0))
+        window += window % 2 == 0
+        pad = window // 2
+        windows = F.pad(frames.unsqueeze(0), (pad, window - 1 - pad), mode="replicate").squeeze(0).unfold(1, window, 1)
+        stats = torch.cat([windows.mean(-1), torch.sqrt(windows.var(-1) + 1e-7)], 0).T
+        return F.normalize(self.resnet.seg_1(stats), p=2, dim=-1).cpu().numpy()
+
+    def diarize(
+        self,
+        waveform: np.ndarray,
+        raw_probabilities: np.ndarray,
+        *,
+        duration_s: float,
+    ) -> DiarizationResult:
+        embeddings = self._extract_embeddings(np.asarray(waveform, np.float32))
+        n80 = len(raw_probabilities) // 8
+        if n80 == 0:
+            return DiarizationResult(duration=duration_s, segments=[])
+        probs80 = raw_probabilities[: n80 * 8].reshape(n80, 8, 8).mean(axis=1)
+        n = min(len(embeddings), len(probs80))
+        labels, _, _, _ = self.diarizer_cls(stride_ms=80).fit_predict(
+            embeddings[:n], probs80[:n]
+        )
+        segments = _labels_to_segments(labels)
+        clipped = [
+            DiarizationSegment(
+                start=segment.start,
+                end=min(segment.end, duration_s),
+                speaker=segment.speaker,
+            )
+            for segment in segments
+            if segment.start < duration_s
+        ]
+        return DiarizationResult(duration=duration_s, segments=clipped)
