@@ -1,0 +1,21 @@
+{
+  "dataset": "LibriSpeech-OpenSpk, 18 sessions, K=2/4/6/8/10/12",
+  "scorer": "DER, 0.25 s collar, overlap scored, mean per recording",
+  "sglang_omni_baseline": {
+    "mean_DER": 19.96,
+    "speaker_count_MAE": 1.0,
+    "per_K": {"2": 7.7, "4": 8.4, "6": 8.6, "8": 14.4, "10": 34.5, "12": 46.1}
+  },
+  "sglang_omni_ediar_bridge": {
+    "mean_DER": 10.37,
+    "speaker_count_MAE": 0.056,
+    "per_K": {"2": 5.5, "4": 6.5, "6": 6.2, "8": 7.9, "10": 20.5, "12": 15.6}
+  },
+  "config": {
+    "SGLANG_OMNI_EDIAR": 1,
+    "EDIAR_REFIT_FRAMES": 25,
+    "EDIAR_WINDOW_S": 90,
+    "EDIAR_HORIZON_S": 10,
+    "embedding": "WeSpeaker ResNet34-LM / pyannote speaker-diarization-community-1 embedding weights"
+  }
+}

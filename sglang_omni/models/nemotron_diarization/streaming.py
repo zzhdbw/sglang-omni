@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from typing import get_args
@@ -54,6 +55,11 @@ class LiveDiarization:
         self.lock = threading.Lock()
         self.last_used = time.monotonic()
         self.finished = False
+        self.ediar = None
+        if os.environ.get("SGLANG_OMNI_EDIAR", "0").lower() in ("1", "true", "yes", "on"):
+            from .ediar_bridge import EDIARBridge
+
+            self.ediar = EDIARBridge(device=device)
 
     @torch.inference_mode()
     def probabilities(self, audio: np.ndarray, *, final: bool = False) -> torch.Tensor:
@@ -123,6 +129,13 @@ class LiveDiarization:
         audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
         predictions = self.probabilities(audio, final=final)[0]
         duration_s = self.samples / SAMPLE_RATE if final else self.frame / 100
+        if self.ediar is not None:
+            return self.ediar.append(
+                predictions,
+                audio,
+                duration_s=duration_s,
+                final=final,
+            )
         if predictions.shape[0] == 0:
             # note (Richard Wang): Most messages complete no window, so skip decoding.
             return DiarizationResult(duration=duration_s, segments=[])
